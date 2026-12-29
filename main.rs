@@ -1,6 +1,8 @@
 #![windows_subsystem = "windows"]
 #![allow(non_snake_case, non_camel_case_types, clippy::upper_case_acronyms)]
+mod languages;
 mod sim;
+use languages::{Language, LANGUAGES};
 use sim::*;
 use std::{ffi::c_void, mem::{size_of, zeroed}, ptr::{null, null_mut}, time::Instant};
 
@@ -138,7 +140,7 @@ impl Drop for Screen {
     fn drop(&mut self) { unsafe { DestroyWindow(self.h); DeleteDC(self.dc); DeleteObject(self.bmp); } }
 }
 
-struct App { language: Language, ctl: H, screens: Vec<Screen>, rng: Rng, weather: Weather, paused: bool, always: bool, rebuild: bool, taskbar: u32, icon: H }
+struct App { language: &'static Language, ctl: H, screens: Vec<Screen>, rng: Rng, weather: Weather, paused: bool, always: bool, rebuild: bool, taskbar: u32, icon: H }
 static mut APP: *mut App = null_mut();
 
 const RUN: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
@@ -254,49 +256,38 @@ unsafe fn desktop_visible(r: &RECT, prog: H) -> bool {
     })
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
-enum Language { English, French }
-
 const SETTINGS: &str = r"Software\ClaudeSnow";
 const LANGUAGE: &str = "Language";
 
 impl Language {
-    unsafe fn load() -> Self {
+    unsafe fn load() -> &'static Self {
         let mut value = 0u32;
         let mut bytes = size_of::<u32>() as u32;
         let result = RegGetValueW(HKCU, w(SETTINGS).as_ptr(), w(LANGUAGE).as_ptr(),
                                   0x10, null_mut(), (&mut value as *mut u32).cast(), &mut bytes);
-        if result == 0 && value == 1 { Self::French } else { Self::English }
+        Self::from_id(if result == 0 { value } else { 0 })
     }
 
-    unsafe fn save(self) {
-        let value = (self == Self::French) as u32;
+    unsafe fn save(&self) {
+        let value = self.id;
         RegSetKeyValueW(HKCU, w(SETTINGS).as_ptr(), w(LANGUAGE).as_ptr(), 4,
                         (&value as *const u32).cast(), size_of::<u32>() as u32);
-    }
-
-    fn labels(self) -> [&'static str; 6] {
-        match self {
-            Self::English => ["Start a storm", "Clear the ground", "Pause",
-                              "Start with Windows", "Language", "Quit"],
-            Self::French => ["Déclencher une tempête", "Effacer la neige au sol", "Pause",
-                             "Lancer au démarrage de Windows", "Langue", "Quitter"],
-        }
     }
 }
 
 unsafe fn menu(app: &mut App) {
     let m = CreatePopupMenu();
     let item = |id: usize, s: &str, on: bool| { AppendMenuW(m, if on { 8 } else { 0 }, id, w(s).as_ptr()); };
-    let [storm, clear, pause, startup, language, quit] = app.language.labels();
+    let [storm, clear, pause, startup, language, quit] = app.language.labels;
     item(1, storm, false);
     item(2, clear, false);
     item(3, pause, app.paused);
     AppendMenuW(m, 0x800, 0, null());
     item(4, startup, autostart());
     let languages = CreatePopupMenu();
-    for (id, label, lang) in [(6, "English", Language::English), (7, "Français", Language::French)] {
-        AppendMenuW(languages, if app.language == lang { 8 } else { 0 }, id, w(label).as_ptr());
+    for lang in LANGUAGES {
+        let flags = if app.language.id == lang.id { 8 } else { 0 };
+        AppendMenuW(languages, flags, lang.command(), w(lang.name).as_ptr());
     }
     AppendMenuW(m, 0x10, languages as usize, w(language).as_ptr());
     item(5, quit, false);
@@ -311,11 +302,10 @@ unsafe fn menu(app: &mut App) {
         3 => app.paused = !app.paused,
         4 => toggle_autostart(),
         5 => PostQuitMessage(0),
-        6 | 7 => {
-            app.language = if c == 6 { Language::English } else { Language::French };
-            app.language.save();
-        }
-        _ => {}
+        _ => if let Some(lang) = Language::from_command(c as usize) {
+            app.language = lang;
+            lang.save();
+        },
     }
 }
 

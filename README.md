@@ -23,7 +23,7 @@
 ![Calm snowfall, a mouse stroke cutting under a snowdrift, the unsupported snow falling, and a storm](docs/demo.gif)
 
 <p align="center">
-  <strong>Portable</strong> &nbsp;·&nbsp; English &amp; French &nbsp;·&nbsp; Independent pause per monitor
+  <strong>Portable</strong> &nbsp;·&nbsp; 24 language options &nbsp;·&nbsp; Independent pause per monitor
 </p>
 
 ## Quick start
@@ -35,7 +35,22 @@
 <details>
 <summary><strong>Language, startup and upgrades</strong></summary>
 
-**Language** defaults to English. Choose **Language → Français** to switch immediately. Use **Langue → English** to switch back. Windows saves your choice for the next launch.
+**Language** defaults to English. Click the tray snowflake, open **Language** and pick a name. The menu switches immediately and remembers your choice. Each language keeps its native name, so you can always find **English** again.
+
+| Language | Menu entry | Language | Menu entry |
+| --- | --- | --- | --- |
+| English | English | Ukrainian | Українська |
+| French | Français | Polish | Polski |
+| German | Deutsch | Dutch | Nederlands |
+| Spanish | Español | Turkish | Türkçe |
+| Italian | Italiano | Arabic | العربية |
+| Portuguese (Brazil) | Português (Brasil) | Persian | فارسی |
+| Portuguese (Portugal) | Português (Portugal) | Hindi | हिन्दी |
+| Simplified Chinese | 简体中文 | Bengali | বাংলা |
+| Traditional Chinese | 繁體中文 | Urdu | اردو |
+| Japanese | 日本語 | Indonesian | Bahasa Indonesia |
+| Korean | 한국어 | Vietnamese | Tiếng Việt |
+| Russian | Русский | Thai | ไทย |
 
 **Start with Windows** is optional. Disable it before moving the executable, then enable it again from the new location. When upgrading from Neige 1.0, disable its startup option if enabled and quit the old app before launching Claude Snow.
 
@@ -60,10 +75,10 @@ Use Windows x64 with the Rust MSVC toolchain, Visual Studio C++ Build Tools and 
 .\Claude-Snow.exe
 ```
 
-The build embeds the multi-resolution snowflake icon and the per-monitor DPI manifest. Run the simulation tests independently with:
+The build embeds the multi-resolution snowflake icon and the per-monitor DPI manifest. Run the simulation and language tests with:
 
 ```powershell
-rustc --edition 2021 --test -O sim.rs -o snow-tests.exe
+rustc --edition 2021 --test -O main.rs -o snow-tests.exe
 .\snow-tests.exe
 ```
 
