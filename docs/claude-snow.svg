@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 496 262" width="496" height="262" role="img" aria-labelledby="title">
+  <title id="title">The orange Claude Code mascot leaning on a gold-edged snowflake</title>
+  <defs>
+    <path id="arm" d="M130 131V22 M101 47L130 78 159 47 M108 89L130 105 152 89"/>
+    <g id="crystal">
+      <use xlink:href="#arm"/>
+      <use xlink:href="#arm" transform="rotate(60 130 131)"/>
+      <use xlink:href="#arm" transform="rotate(120 130 131)"/>
+      <use xlink:href="#arm" transform="rotate(180 130 131)"/>
+      <use xlink:href="#arm" transform="rotate(240 130 131)"/>
+      <use xlink:href="#arm" transform="rotate(300 130 131)"/>
+    </g>
+  </defs>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <use xlink:href="#crystal" stroke="#925b0d" stroke-width="28"/>
+    <use xlink:href="#crystal" stroke="#ffbf41" stroke-width="24"/>
+    <use xlink:href="#crystal" stroke="#ffe592" stroke-width="17"/>
+    <use xlink:href="#crystal" stroke="#fffef5" stroke-width="11"/>
+  </g>
+  <path fill="#fff9df" stroke="#ffbd37" stroke-width="7" d="M105 131l12.5-22h25l12.5 22-12.5 22h-25Z"/>
+  <path fill="#ffbf41" d="M120 131l5-9h10l5 9-5 9h-10Z"/>
+  <g transform="translate(197 119) rotate(-9) scale(20)">
+    <!-- A bent arm rests directly on the upper-right fork. -->
+    <path fill="#d97757" d="M0 0v-1h1v-.5h1V-2h11v2h1v2h-1v2H2V-.5H1V0Z"/>
+    <path fill="#221b18" d="M3-1h1v2H3zM11-1h1v2h-1z"/>
+    <path fill="#d97757" d="M3 4h1v2.75H3zM5 4h1v2.75H5zM9 4h1v2.75H9zM11 4h1v2.75h-1z"/>
+  </g>
+</svg>

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/snowflake.png" width="72" height="72" alt="White snowflake outlined in gold">
+  <img src="docs/claude-snow.svg" width="172" alt="The orange Claude Code mascot leaning on a gold-edged snowflake">
 </p>
 
 <h1 align="center">Claude Snow</h1>
