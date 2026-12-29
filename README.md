@@ -15,8 +15,6 @@
 
 ![Calm snowfall, a mouse stroke cutting under a snowdrift, the unsupported snow falling, and a storm](docs/demo.gif)
 
-The preview uses the Rust simulation with a scripted cursor. It starts with a gentle snowfall, cuts through the base of a drift at **3.4 s**, then jumps to a full storm at **5.7 s**.
-
 ## Try it on your desktop
 
 1. Save **Claude-Snow.exe** in a folder you want to keep. Launch the portable app and press **Win + D** to see the snow behind your icons.
