@@ -35,15 +35,6 @@
 | Continuous mouse sweeps | 0.44% | 29.8 fps |
 | Snowstorm | 0.55% | 29.9 fps |
 
-<details>
-<summary>How the measurements were taken</summary>
-
-The rendering benchmark used two active displays (1920 × 1200 and 1920 × 1080), with visibility checks bypassed for repeatability. CPU is the process share of total system capacity. Each row averages 7–8 Windows samples, roughly one second apart. Mouse motion was replayed on one display. Frame rates count animation updates. Results vary with hardware, display scaling and background activity.
-
-A separate test covered each monitor in turn and then both. Once a screen was detected as covered, its simulation and draw counts dropped to zero. The app samples 45 desktop points per monitor about twice a second. A thin exposed strip between samples may go undetected.
-
-</details>
-
 ## Build from source
 
 Use Windows x64 with the Rust MSVC toolchain, Visual Studio C++ Build Tools and the Windows SDK. Run these commands in PowerShell from the project directory.
