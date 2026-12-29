@@ -29,13 +29,11 @@
 
 **0.14% CPU in calm snow** and **0.55% CPU in a storm** in a two-monitor test. The portable Windows app uses Rust and Win32 directly, with no browser runtime. When a monitor is covered, its snowfall and drawing stop independently. With both desktops covered, the simulation sleeps between visibility checks.
 
-| Two active monitors | App CPU | Windows compositor GPU¹ | Animation rate |
-| :--- | ---: | ---: | ---: |
-| Calm snowfall | 0.14% | 5.50% | 12.0 fps |
-| Continuous mouse sweeps | 0.44% | 9.26% | 29.8 fps |
-| Snowstorm | 0.55% | 8.77% | 29.9 fps |
-
-¹ Windows exposed no GPU engine counter for the app. The GPU column measures the busiest engine used by Desktop Window Manager (DWM) across **all** windows. DWM averaged **3.56%** with the animation off. Other windows can change that figure, so the GPU cost of Claude Snow alone is unknown.
+| Two active monitors | App CPU | Animation rate |
+| :--- | ---: | ---: |
+| Calm snowfall | 0.14% | 12.0 fps |
+| Continuous mouse sweeps | 0.44% | 29.8 fps |
+| Snowstorm | 0.55% | 29.9 fps |
 
 <details>
 <summary>How the measurements were taken</summary>
