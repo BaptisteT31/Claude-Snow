@@ -1,0 +1,7 @@
+*.exe
+*.pdb
+*.rmeta
+*.log
+*.csv
+*.mp4
+controle_ecrans.rs
