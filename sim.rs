@@ -1,17 +1,17 @@
-//! Simulation : une grille de cellules, chacune avec un état (0 = vide,
-//! 1 = petit point, 2 = gros point). Seules les cellules qui
-//! changent sont redessinées.
+//! Snow simulation on a grid. A cell is empty (0), small (1), or large (2).
+//! Only changed cells are redrawn.
+
 
 pub const SMALL: u8 = 1;
 pub const BIG: u8 = 2;
 
-// ---- Réglages ----
-const DENSITY: f32 = 0.0225; // flocons par cellule
-const MOUSE_RADIUS: f32 = 4.5; // rayon de neige au sol effacé, en cellules
-const SETTLE: f32 = 0.14; // vitesse de croissance des montagnes
-const STORM_EVERY: (f32, f32) = (45.0, 180.0); // secondes entre deux tempêtes
+// Settings
+const DENSITY: f32 = 0.0225; // Airborne flakes per cell
+const MOUSE_RADIUS: f32 = 4.5; // Radius of the cut through settled snow, in cells
+const SETTLE: f32 = 0.14; // Snowdrift growth rate
+const STORM_EVERY: (f32, f32) = (45.0, 180.0); // Seconds between storms
 const STORM_LEN: (f32, f32) = (25.0, 50.0);
-const START_FILL: f32 = 0.25; // hauteur initiale des montagnes (0 = sol nu)
+const START_FILL: f32 = 0.25; // Initial fraction of each snowdrift's target height
 
 pub struct Rng(u32);
 impl Rng {
@@ -23,7 +23,7 @@ impl Rng {
     pub fn range(&mut self, r: (f32, f32)) -> f32 { r.0 + self.f() * (r.1 - r.0) }
 }
 
-/// Vent et tempêtes, partagés par tous les écrans.
+/// Wind and storms shared across monitors.
 pub struct Weather {
     pub t: f32,
     pub wind: f32,
@@ -47,8 +47,8 @@ impl Weather {
         }
         let on = self.t < self.storm_end;
         self.storm += ((on as u8 as f32) - self.storm) * (dt / 3.0).min(1.0);
-        // Une impulsion commune à tous les écrans, avec une attaque brève
-        // puis une accalmie progressive. Le vent faible continue entre les rafales.
+        // Give each gust a short attack and a gradual fade.
+        // Keep a light breeze between gusts.
         if self.t >= self.gust_until {
             self.gust = if on {
                 self.storm_dir * r.range((9.0, 17.0))
@@ -71,8 +71,8 @@ impl Weather {
 struct Flake { x: f32, y: f32, v: f32, kx: f32, ky: f32, ph: usize, big: bool, cell: usize }
 const NONE: usize = usize::MAX;
 
-// Vitesses en cellules par seconde, échantillonnées tous les quatre points.
-// La grille n'est recalculée que pendant les rafales de neige ou un sillage.
+// Velocities in cells per second, sampled every four cells.
+// Only update the grid during a storm or while a wake is active.
 const MESH: f32 = 4.0;
 
 struct Eddy {
@@ -103,7 +103,7 @@ impl Air {
         let speed = len / dt.max(0.001);
         let width = (3.0 + speed * 0.018).min(7.5);
         let count = ((len / width).ceil() as usize).clamp(1, 16);
-        // Une impulsion par portion de trajet, pondérée par sa longueur.
+        // Weight each segment by its length.
         let power = (speed * 0.55).min(44.0) / (count as f32 * width * 1.7);
         let overflow = (self.trail.len() + count).saturating_sub(48);
         self.trail.drain(..overflow);
@@ -122,8 +122,8 @@ impl Air {
         if !self.active { return; }
         let stride = self.stride;
         if storm {
-            // Courants de tailles et de fréquences différentes. Les flocons
-            // voisins partagent une tendance, mais traversent les courants.
+            // Combine currents at different scales and frequencies.
+            // Nearby flakes share the same wind but respond at different speeds.
             for (j, row) in self.nodes.chunks_exact_mut(stride).enumerate() {
                 let y = j as f32 * MESH;
                 let horizontal = 5.5 * (y * 0.14 - w.t * 1.65).sin();
@@ -140,7 +140,7 @@ impl Air {
 
         for e in &mut self.trail {
             e.age += dt;
-            // Le souffle se développe après le passage puis se dissipe.
+            // The wake builds after the cursor passes, then dissipates.
             let strength = (1.0 - (-6.0 * e.age).exp()) * (-2.85 * e.age).exp();
             e.x += (0.12 * e.vx * strength + w.wind * 0.45) * dt;
             e.y += 0.12 * e.vy * strength * dt;
@@ -154,8 +154,8 @@ impl Air {
                     let x = (i as f32 - cx) * MESH / scale;
                     let d = x*x + y*y;
                     if d >= 6.25 { continue; }
-                    // Deux tourbillons contrarotatifs : le cœur suit le geste,
-                    // les côtés ramènent l'air en sens inverse.
+                    // A pair of counter-rotating vortices pulls air along the path
+                    // and sends it back around the edges.
                     let weight = strength * (1.0 - d * 0.16).powi(3);
                     let node = &mut self.nodes[j * stride + i];
                     node.0 += ((1.0 - 1.12*y*y)*e.vx + 1.12*x*y*e.vy) * weight;
@@ -196,7 +196,7 @@ pub struct Field {
     target: Vec<f32>,
     peak: f32,
     unstable: Vec<bool>,
-    // Hauteur avant le balayage, pour limiter la reprise aux zones entamées.
+    // Remember the original height so only disturbed areas refill.
     scar: Vec<usize>,
     healing: usize,
     air: Air,
@@ -239,7 +239,7 @@ impl Field {
         for c in 0..self.cols { self.refresh(c); }
     }
 
-    /// Tire un nouveau relief vers lequel la neige va s'accumuler.
+    /// Generate a target profile for the next round of accumulation.
     fn new_mountains(&mut self, r: &mut Rng) {
         self.target.fill(0.0);
         let (w, h) = (self.cols as f32, self.rows as f32);
@@ -268,7 +268,7 @@ impl Field {
         if self.cur[i] != v && !self.queued[i] { self.queued[i] = true; self.changed.push(i as u32); }
     }
 
-    /// Recalcule l'aspect d'une colonne : gros points en surface, tassés en profondeur.
+    /// Refresh one column, with coarse surface snow and finer packed snow.
     fn refresh(&mut self, c: usize) {
         let (mut depth, mut top) = (0u32, 0);
         for y in 0..self.rows {
@@ -277,8 +277,8 @@ impl Field {
                 if top == 0 { top = self.rows - y; }
                 let mut h = (i as u32).wrapping_mul(0x9E3779B1);
                 h = (h ^ (h >> 15)).wrapping_mul(0x85EBCA6B); h ^= h >> 13;
-                // Proportion de gros points mesurée par rangée depuis la crête.
-                // Le tirage dépend de la cellule pour éviter le scintillement.
+                // Share of large dots by depth below the crest.
+                // A stable hash keeps the same cell from flickering.
                 const SURFACE: [u32; 13] = [99, 96, 80, 55, 37, 31, 22, 15, 15, 14, 9, 6, 8];
                 let percent = SURFACE.get(depth as usize).copied().unwrap_or(4);
                 self.set(i, if (h & 0xFFFF) * 100 < percent * 65536 { BIG } else { SMALL });
@@ -301,7 +301,7 @@ impl Field {
 
     fn land(&mut self, mut c: usize, r: &mut Rng) {
         if r.f() > SETTLE * self.target[c] / self.peak { return; }
-        // Un dépôt peut rouler de quelques cases vers un creux étroit.
+        // Let incoming flakes roll a few cells into nearby hollows.
         if self.unstable[c] { return; }
         let mut best = self.top[c];
         let origin = c;
@@ -321,14 +321,13 @@ impl Field {
         }
     }
 
-    // Après le tassement, les bords du sillon se reforment progressivement.
-    // Une colonne intacte ou effacée par la commande du menu reste au repos.
     fn remember_surface(&mut self, c: usize) {
         if self.top[c] == 0 { return; }
         if self.scar[c] == 0 { self.healing += 1; }
         self.scar[c] = self.scar[c].max(self.top[c]);
     }
 
+    // Restore the edges after settling. Leave untouched and cleared ground alone.
     fn heal(&mut self, r: &mut Rng) {
         if self.healing == 0 { return; }
         for c in 0..self.cols {
@@ -347,8 +346,8 @@ impl Field {
         }
     }
 
-    /// Passage de la souris de `a` à `b` (en cellules) : les flocons proches sont
-    /// entraînés dans son mouvement, la neige au sol est effacée.
+    /// Sweep from a to b in grid coordinates. Moving air carries loose flakes
+    /// while the cursor cuts a channel through settled snow.
     pub fn sweep(&mut self, a: (f32, f32), b: (f32, f32), dt: f32, r: &mut Rng) {
         let rad = MOUSE_RADIUS;
         let (dx, dy) = (b.0 - a.0, b.1 - a.1);
@@ -370,7 +369,7 @@ impl Field {
                 if self.snow[i] && dist(c as f32 + 0.5, y as f32 + 0.5) < rad * rad {
                     self.snow[i] = false;
                     hit = true;
-                    // une partie de la neige balayée s'envole
+                    // Lift some of the displaced snow into the wake.
                     if r.f() < 0.25 && self.flakes.len() < cap {
                         self.flakes.push(Flake {
                             x: c as f32 + 0.5, y: y as f32 + 0.5, v: r.range((2.5, 4.5)), big: r.f() < 0.5,
@@ -388,7 +387,7 @@ impl Field {
         }
     }
 
-    /// Fait retomber la neige suspendue puis glisser les pentes trop raides.
+    /// Drop unsupported snow, then slide down steep slopes.
     fn collapse(&mut self) {
         for c in 0..self.cols {
             if !self.unstable[c] { continue; }
@@ -401,13 +400,13 @@ impl Field {
             }
             if moved { self.refresh(c); continue; }
             self.unstable[c] = false;
-            // cette colonne et ses voisines peuvent s'ébouler vers le creux
+            // Let this column and its neighbors slide into the gap.
             for s in [c.wrapping_sub(1), c, c + 1] {
                 if s >= self.cols || self.top[s] == 0 || (s != c && self.unstable[s]) { continue; }
                 let h = self.top[s];
                 for d in [s.wrapping_sub(1), s + 1] {
                     if d < self.cols && !self.unstable[d] && self.top[d] + 2 < h {
-                        // Le glissement entame aussi le bord extérieur du sillon.
+                        // The outer edge of the trench can also lose snow.
                         self.remember_surface(s);
                         self.snow[(self.rows - h) * self.cols + s] = false;
                         self.snow[(self.rows - 1 - self.top[d]) * self.cols + d] = true;
@@ -422,8 +421,8 @@ impl Field {
 
     pub fn step(&mut self, dt: f32, w: &Weather, r: &mut Rng) {
         let (cols, rows) = (self.cols as f32, self.rows as f32);
-        // Les fronts arrivent par vagues qui se chevauchent. Chaque point
-        // conserve sa vitesse, sa phase et sa trajectoire pendant toute la chute.
+        // Overlapping fronts bring in snow at varying rates.
+        // Each flake keeps its speed and phase throughout its fall.
         let pulse = 0.5 + 0.3 * (w.t * 0.91).sin() + 0.2 * (w.t * 1.73).cos();
         let quota = (self.base_count() as f32 * (1.0 + w.storm * (6.0 + 2.5 * pulse))) as usize;
         let missing = quota.saturating_sub(self.flakes.len());
@@ -434,7 +433,7 @@ impl Field {
             if i != NONE && !self.snow[i] { self.set(i, 0); }
         }
         self.air.update(dt, w);
-        // Mutualiser les oscillations par ligne et par phase.
+        // Share oscillations across rows and phases.
         for (y, wind) in self.row_wind.iter_mut().enumerate() {
             *wind = w.wind * (0.94 + 0.13 * (y as f32 * 0.11 + w.t * 0.9).sin());
         }
@@ -448,8 +447,8 @@ impl Field {
             let depth = if f.big { 1.08 } else { 0.91 };
             let wind = self.row_wind[(f.y as usize).min(self.rows - 1)];
             let (ax, ay) = self.air.sample(f.x, f.y);
-            // Le déphasage fait décrocher les flocons les uns des autres
-            // même quand ils traversent exactement la même rafale.
+            // Phase offsets separate flakes even in the same gust.
+
             let layer = w.storm * (f.ph as f32 / 63.0 - 0.5);
             let response = (if f.big { 0.76 } else { 1.0 }) + 0.48 * layer;
             f.x += (wind * (depth + 0.55 * layer) + sway[f.ph] + f.kx + ax * response) * dt;
@@ -462,15 +461,15 @@ impl Field {
             if f.y >= rows || self.snow[y * self.cols + c] {
                 self.flakes.swap_remove(k);
                 self.land(c, r);
-                // Traiter immédiatement le flocon déplacé par swap_remove.
-                // Les remplaçants arrivent après la boucle.
+                // Process the flake moved by swap_remove before advancing.
+                // Add replacements after the loop.
                 continue;
             }
             f.cell = y * self.cols + c;
             k += 1;
         }
         while self.flakes.len() < active {
-            // Le vent apporte aussi de la neige par le côté exposé.
+            // Wind also brings in flakes from the upwind edge.
             if w.storm > 0.01 && r.f() < w.storm * 0.32 {
                 self.spawn(r.f() * rows, r);
                 let f = self.flakes.last_mut().unwrap();
@@ -495,7 +494,7 @@ impl Field {
         self.commit();
     }
 
-    /// Quand le relief est complet, un nouveau est choisi : l'excédent s'envole peu à peu.
+    /// Once a ridge is complete, choose a new profile and erode excess snow.
     fn erode(&mut self, w: &Weather, r: &mut Rng, dt: f32) {
         for _ in 0..4 {
             let c = ((r.f() * self.cols as f32) as usize).min(self.cols - 1);
@@ -503,7 +502,7 @@ impl Field {
             let y = self.rows - self.top[c];
             self.snow[y * self.cols + c] = false;
             self.refresh(c);
-            // l'essentiel fond, le reste repart dans le vent
+            // Most of the snow melts, and the wind carries away the rest.
             if r.f() < 0.15 && self.flakes.len() < self.base_count() * 2 {
                 self.flakes.push(Flake { x: c as f32 + 0.5, y: y as f32 - 0.5, v: 4.0, big: true,
                     kx: w.wind, ky: -8.0, ph: 0, cell: NONE });
@@ -518,7 +517,7 @@ impl Field {
         }
     }
 
-    /// Valide l'état voulu ; `changed` ne garde que les cellules à redessiner.
+    /// Commit the next state and keep only cells that need repainting.
     fn commit(&mut self) {
         let (cur, want, queued) = (&mut self.cur, &self.want, &mut self.queued);
         self.changed.retain(|&i| {
@@ -531,7 +530,7 @@ impl Field {
     }
 }
 
-/// Dessine les 3 sprites (un par état) côte à côte ; chaque octet est une opacité (indice de palette).
+/// Store three sprites side by side, with one byte of opacity per pixel.
 pub fn sprites(cell: usize) -> Vec<u8> {
     let s = cell as f32 / 12.0;
     let w = cell * 3;
@@ -550,7 +549,7 @@ pub fn sprites(cell: usize) -> Vec<u8> {
     }
     px
 }
-/// Dégradé du fond vers la couleur des points.
+/// Interpolate the palette from the background to the dot color.
 pub fn palette() -> [u32; 256] {
     std::array::from_fn(|i| [0, 8, 16].iter().map(|&sh| {
         let (b, f) = ((BG >> sh & 255) as i32, (DOT >> sh & 255) as i32);

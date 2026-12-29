@@ -47,7 +47,8 @@ type H = *mut c_void;
     fn AppendMenuW(m: H, f: u32, id: usize, s: *const u16) -> i32;
     fn TrackPopupMenu(m: H, f: u32, x: i32, y: i32, r: i32, h: H, rc: *const RECT) -> i32;
     fn SetForegroundWindow(h: H) -> i32;
-    fn CreateIcon(i: H, w: i32, h: i32, p: u8, b: u8, a: *const u8, x: *const u8) -> H;
+    fn LoadImageW(module: H, name: *const u16, kind: u32, width: i32, height: i32, flags: u32) -> H;
+    fn GetSystemMetrics(index: i32) -> i32;
 }
 #[link(name = "gdi32")] extern "system" {
     fn CreateCompatibleDC(dc: H) -> H;
@@ -68,18 +69,18 @@ type H = *mut c_void;
     fn RegDeleteKeyValueW(k: H, s: *const u16, v: *const u16) -> i32;
 }
 
-/// Durée d'une image : ~12 par seconde au calme.
+/// Idle frame interval in seconds.
 const TICK: f32 = 0.081;
 
 fn w(s: &str) -> Vec<u16> { s.encode_utf16().chain([0]).collect() }
 
-/// Un écran : sa fenêtre, son image en mémoire (8 bits) et sa simulation.
+/// Per-monitor desktop window, indexed bitmap and simulation.
 struct Screen {
     h: H, mon: RECT, cell: i32, ox: i32, oy: i32, wd: i32, ht: i32,
     dc: H, bmp: H, bits: *mut u8, sprites: Vec<u8>, region: Vec<RECT>, field: Field, visible: bool,
 }
 impl Screen {
-    /// Copie le sprite d'une cellule dans l'image en mémoire ; renvoie sa zone à l'écran.
+    /// Update one sprite in the backing bitmap and return its clipped rectangle.
     unsafe fn put(&mut self, i: usize) -> RECT {
         let s = self.cell;
         let (x, y) = (self.ox + (i % self.field.cols) as i32 * s, self.oy + (i / self.field.cols) as i32 * s);
@@ -92,11 +93,11 @@ impl Screen {
         }
         r
     }
-    /// Choisit une copie ciblée ou une copie complète selon le nombre de cellules modifiées.
+    /// Choose a partial or full copy based on the number of dirty cells.
     unsafe fn present(&mut self) {
         if self.field.changed.is_empty() { return; }
-        // Sur une surface très morcelée, le coût de la région Windows
-        // dépasse celui d'une copie contiguë. Les sprites restent incrémentaux.
+        // Creating thousands of clip rectangles costs more than a full blit.
+        // Only the changed sprites need to be updated in memory.
         if self.field.changed.len() > 96 {
             for k in 0..self.field.changed.len() {
                 self.put(self.field.changed[k] as usize);
@@ -107,9 +108,9 @@ impl Screen {
             return;
         }
         let mut changed = std::mem::take(&mut self.field.changed);
-        changed.sort_unstable(); // Windows veut les rectangles triés par ligne
+        changed.sort_unstable(); // Windows expects rectangles in scanline order.
         self.region.clear();
-        self.region.push(RECT::default()); // place de l'en-tête RGNDATA (32 octets)
+        self.region.push(RECT::default()); // Reserve 32 bytes for the RGNDATA header.
         self.region.push(RECT::default());
         let mut b = RECT { l: self.wd, t: self.ht, r: 0, b: 0 };
         for &i in &changed {
@@ -137,12 +138,12 @@ impl Drop for Screen {
     fn drop(&mut self) { unsafe { DestroyWindow(self.h); DeleteDC(self.dc); DeleteObject(self.bmp); } }
 }
 
-struct App { ctl: H, screens: Vec<Screen>, rng: Rng, weather: Weather, paused: bool, always: bool, rebuild: bool, taskbar: u32, icon: H }
+struct App { language: Language, ctl: H, screens: Vec<Screen>, rng: Rng, weather: Weather, paused: bool, always: bool, rebuild: bool, taskbar: u32, icon: H }
 static mut APP: *mut App = null_mut();
 
 const RUN: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const HKCU: H = 0x80000001u32 as i32 as isize as H;
-const NAME: &str = "NeigeFondEcran";
+const NAME: &str = "ClaudeSnow";
 
 unsafe fn autostart() -> bool { RegGetValueW(HKCU, w(RUN).as_ptr(), w(NAME).as_ptr(), 2, null_mut(), null_mut(), null_mut()) == 0 }
 unsafe fn toggle_autostart() {
@@ -156,18 +157,14 @@ unsafe fn toggle_autostart() {
 unsafe fn tray(app: &App, op: u32) {
     let mut d: NID = zeroed();
     d.size = size_of::<NID>() as u32; d.h = app.ctl; d.id = 1; d.flags = 7; d.msg = 0x8001; d.icon = app.icon;
-    for (a, b) in d.tip.iter_mut().zip(w("Neige")) { *a = b; }
+    for (a, b) in d.tip.iter_mut().zip(w("Claude Snow")) { *a = b; }
     Shell_NotifyIconW(op, &d);
 }
 
 unsafe fn make_icon() -> H {
-    let mut px = [0u32; 1024];
-    let mut dot = |cx: i32, cy: i32, r: i32| for y in -r..=r { for x in -r..=r {
-        if x * x + y * y <= r * r + 1 { px[((cy + y) * 32 + cx + x) as usize] = 0xFFF0F0F0; }
-    }};
-    for (i, h) in [1, 2, 3, 2, 1].iter().enumerate() { for k in 0..*h { dot(4 + i as i32 * 6, 28 - k * 6, 2); } }
-    dot(5, 6, 1); dot(25, 4, 2); dot(24, 15, 1); dot(12, 3, 1);
-    CreateIcon(GetModuleHandleW(null()), 32, 32, 1, 32, [0u8; 128].as_ptr(), px.as_ptr() as _)
+    // Load the nearest size from the same icon group used by Explorer.
+    let size = GetSystemMetrics(49); // SM_CXSMICON
+    LoadImageW(GetModuleHandleW(null()), 1 as *const u16, 1, size, size, 0x8000)
 }
 
 unsafe extern "system" fn on_monitor(m: H, _: H, _: *mut RECT, l: isize) -> i32 {
@@ -180,7 +177,7 @@ unsafe extern "system" fn on_monitor(m: H, _: H, _: *mut RECT, l: isize) -> i32 
     1
 }
 
-/// Trouve la fenêtre du bureau sous laquelle s'insérer : (parent, icônes à garder au-dessus).
+/// Return the desktop parent and the icon layer to keep above the animation.
 unsafe fn desktop() -> Option<(H, H)> {
     let prog = FindWindowW(w("Progman").as_ptr(), null());
     if prog.is_null() { return None; }
@@ -189,7 +186,7 @@ unsafe fn desktop() -> Option<(H, H)> {
     let (dv, ww) = (w("SHELLDLL_DefView"), w("WorkerW"));
     let view = FindWindowExW(prog, null_mut(), dv.as_ptr(), null());
     if GetWindowLongW(prog, -20) & 0x200000 != 0 && !view.is_null() { return Some((prog, view)); } // Windows 11 24H2+
-    let mut h = null_mut(); // versions antérieures
+    let mut h = null_mut(); // Older versions of Windows
     loop {
         h = FindWindowExW(null_mut(), h, ww.as_ptr(), null());
         if h.is_null() { return None; }
@@ -210,12 +207,12 @@ unsafe fn build(app: &mut App) -> bool {
     for (mon, work, dpi) in mons {
         let (mw, mh) = (mon.r - mon.l, mon.b - mon.t);
         let cell = ((dpi as f32 / 96.0 * 9.6).round() as i32).max(6);
-        // le sol est posé sur la barre des tâches
+        // Align the snow with the taskbar.
         let floor = work.b - mon.t;
         let cols = (mw + cell - 1) / cell;
         let rows = (floor + cell - 1) / cell;
         let (ox, oy) = ((mw - cols * cell) / 2, floor - rows * cell);
-        let h = CreateWindowExW(0x08080080, w("NeigeEcran").as_ptr(), null(), 0x40000000, mon.l - org.l, mon.t - org.t, mw, mh, parent, null_mut(), GetModuleHandleW(null()), null_mut());
+        let h = CreateWindowExW(0x08080080, w("ClaudeSnowScreen").as_ptr(), null(), 0x40000000, mon.l - org.l, mon.t - org.t, mw, mh, parent, null_mut(), GetModuleHandleW(null()), null_mut());
         if h.is_null() { return false; }
         SetLayeredWindowAttributes(h, 0, 255, 2);
 
@@ -226,29 +223,29 @@ unsafe fn build(app: &mut App) -> bool {
         if bmp.is_null() { DeleteDC(dc); DestroyWindow(h); return false; }
         SelectObject(dc, bmp);
 
-        // même écran qu'avant : on garde les montagnes
+        // Preserve snowdrifts when the monitor geometry is unchanged.
         let same = old.iter().position(|s| s.mon == mon && s.field.cols == cols as usize && s.field.rows == rows as usize);
         let mut field = Field::new(cols as usize, rows as usize, &mut app.rng);
         if let Some(k) = same { std::mem::swap(&mut field, &mut old[k].field); }
         let mut s = Screen { h, mon, cell, ox, oy, wd: mw, ht: mh, dc, bmp, bits, sprites: sprites(cell as usize), region: Vec::new(), field, visible: true };
         for i in 0..s.field.cur.len() { s.put(i); }
         app.screens.push(s);
-        SetWindowPos(h, above, 0, 0, 0, 0, 0x53); // juste sous les icônes, et affichée
+        SetWindowPos(h, above, 0, 0, 0, 0, 0x53); // Show the window directly below the desktop icons.
     }
     !app.screens.is_empty()
 }
 
-/// Cette fenêtre fait-elle partie du bureau (et pas d'une application) ?
+/// Does the window belong to the desktop shell?
 unsafe fn is_desktop(h: H, prog: H) -> bool {
     if h.is_null() { return false; }
     let root = GetAncestor(h, 2);
     root == prog || !FindWindowExW(root, null_mut(), w("SHELLDLL_DefView").as_ptr(), null()).is_null()
 }
 
-/// Au moins un morceau du bureau est-il visible sur cet écran ? (sondage de 45 points)
+/// Sample a 9 by 5 grid to check desktop visibility on this monitor.
 unsafe fn desktop_visible(r: &RECT, prog: H) -> bool {
     let (mw, mh) = (r.r - r.l, r.b - r.t);
-    let mut seen = null_mut(); // dernière application rencontrée, inutile à retester
+    let mut seen = null_mut(); // Skip consecutive hits on the same window.
     (0..45).any(|k| {
         let h = WindowFromPoint(POINT { x: r.l + mw * (2 * (k % 9) + 1) / 18, y: r.t + mh * (2 * (k / 9) + 1) / 10 });
         if h == seen { return false; }
@@ -257,15 +254,52 @@ unsafe fn desktop_visible(r: &RECT, prog: H) -> bool {
     })
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Language { English, French }
+
+const SETTINGS: &str = r"Software\ClaudeSnow";
+const LANGUAGE: &str = "Language";
+
+impl Language {
+    unsafe fn load() -> Self {
+        let mut value = 0u32;
+        let mut bytes = size_of::<u32>() as u32;
+        let result = RegGetValueW(HKCU, w(SETTINGS).as_ptr(), w(LANGUAGE).as_ptr(),
+                                  0x10, null_mut(), (&mut value as *mut u32).cast(), &mut bytes);
+        if result == 0 && value == 1 { Self::French } else { Self::English }
+    }
+
+    unsafe fn save(self) {
+        let value = (self == Self::French) as u32;
+        RegSetKeyValueW(HKCU, w(SETTINGS).as_ptr(), w(LANGUAGE).as_ptr(), 4,
+                        (&value as *const u32).cast(), size_of::<u32>() as u32);
+    }
+
+    fn labels(self) -> [&'static str; 6] {
+        match self {
+            Self::English => ["Start a storm", "Clear the ground", "Pause",
+                              "Start with Windows", "Language", "Quit"],
+            Self::French => ["Déclencher une tempête", "Effacer la neige au sol", "Pause",
+                             "Lancer au démarrage de Windows", "Langue", "Quitter"],
+        }
+    }
+}
+
 unsafe fn menu(app: &mut App) {
     let m = CreatePopupMenu();
     let item = |id: usize, s: &str, on: bool| { AppendMenuW(m, if on { 8 } else { 0 }, id, w(s).as_ptr()); };
-    item(1, "Tempête maintenant", false);
-    item(2, "Repartir d'un sol nu", false);
-    item(3, "Pause", app.paused);
+    let [storm, clear, pause, startup, language, quit] = app.language.labels();
+    item(1, storm, false);
+    item(2, clear, false);
+    item(3, pause, app.paused);
     AppendMenuW(m, 0x800, 0, null());
-    item(4, "Lancer au démarrage de Windows", autostart());
-    item(5, "Quitter", false);
+    item(4, startup, autostart());
+    let languages = CreatePopupMenu();
+    for (id, label, lang) in [(6, "English", Language::English), (7, "Français", Language::French)] {
+        AppendMenuW(languages, if app.language == lang { 8 } else { 0 }, id, w(label).as_ptr());
+    }
+    AppendMenuW(m, 0x10, languages as usize, w(language).as_ptr());
+    item(5, quit, false);
     let mut p = POINT::default();
     GetCursorPos(&mut p);
     SetForegroundWindow(app.ctl);
@@ -277,6 +311,10 @@ unsafe fn menu(app: &mut App) {
         3 => app.paused = !app.paused,
         4 => toggle_autostart(),
         5 => PostQuitMessage(0),
+        6 | 7 => {
+            app.language = if c == 6 { Language::English } else { Language::French };
+            app.language.save();
+        }
         _ => {}
     }
 }
@@ -287,8 +325,8 @@ unsafe extern "system" fn ctl_proc(h: H, m: u32, wp: usize, l: isize) -> isize {
         match m {
             0x8001 if l == 0x205 || l == 0x202 => { menu(app); return 0; }
             0x8002 => { app.weather.start_storm(); return 0; }
-            0x7E => app.rebuild = true,               // changement d'écran
-            0x1A if wp == 0x2F => app.rebuild = true, // changement de zone de travail
+            0x7E => app.rebuild = true,               // Display change
+            0x1A if wp == 0x2F => app.rebuild = true, // Work area change
             0x10 => { PostQuitMessage(0); return 0; }
             _ if m == app.taskbar => { app.rebuild = true; tray(app, 0); }
             _ => {}
@@ -311,12 +349,12 @@ unsafe extern "system" fn screen_proc(h: H, m: u32, wp: usize, l: isize) -> isiz
             0
         }
         0x14 => 1,
-        0x84 => -1, // transparent à la souris
+        0x84 => -1, // Pass mouse events through to the desktop.
         _ => DefWindowProcW(h, m, wp, l),
     }
 }
 
-/// Rendu hors écran pour contrôle : --shot fichier.bmp largeur hauteur cellule secondes tempête(0/1) balayage(0/1)
+/// Headless render: --shot output.bmp width height cell seconds storm(0/1) sweep(0/1)
 fn shot(a: &[String]) {
     let n = |i: usize| a[i].parse::<usize>().unwrap();
     let (wd, ht, cell) = (n(1), n(2), n(3));
@@ -352,14 +390,14 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.len() == 8 && args[0] == "--shot" { return shot(&args[1..]); }
     unsafe {
-        let cls = w("NeigeControle");
+        let cls = w("ClaudeSnowControl");
         let running = FindWindowW(cls.as_ptr(), null());
         if args.iter().any(|a| a == "--quit") { if !running.is_null() { PostMessageW(running, 0x10, 0, 0); } return; }
         if args.iter().any(|a| a == "--storm") && !running.is_null() { PostMessageW(running, 0x8002, 0, 0); return; }
         if !running.is_null() { return; }
 
         let inst = GetModuleHandleW(null());
-        for (n, p) in [(&cls, ctl_proc as unsafe extern "system" fn(H, u32, usize, isize) -> isize), (&w("NeigeEcran"), screen_proc)] {
+        for (n, p) in [(&cls, ctl_proc as unsafe extern "system" fn(H, u32, usize, isize) -> isize), (&w("ClaudeSnowScreen"), screen_proc)] {
             RegisterClassW(&WNDCLASS { style: 0, proc_: p, a: 0, b: 0, inst, icon: null_mut(), cur: null_mut(), bg: null_mut(), menu: null(), name: n.as_ptr() });
         }
         let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos() ^ d.as_secs() as u32).unwrap_or(1);
@@ -367,6 +405,7 @@ fn main() {
         let weather = Weather::new(&mut rng);
         let ctl = CreateWindowExW(0x80, cls.as_ptr(), null(), 0x80000000, 0, 0, 0, 0, null_mut(), null_mut(), inst, null_mut());
         let app: &'static mut App = Box::leak(Box::new(App {
+            language: Language::load(),
             ctl, screens: Vec::new(), rng, weather, paused: false, always: args.iter().any(|a| a == "--always"), rebuild: true,
             taskbar: RegisterWindowMessageW(w("TaskbarCreated").as_ptr()), icon: make_icon(),
         }));
@@ -379,7 +418,7 @@ fn main() {
     }
 }
 
-// Réveil local à l'animation, sans changer la résolution système des minuteries.
+// Wake the animation without changing the system timer resolution.
 #[link(name = "kernel32")]
 extern "system" {
     fn CreateWaitableTimerExW(attrs: H, name: *const u16, flags: u32, access: u32) -> H;
@@ -398,10 +437,10 @@ unsafe fn run(app: &mut App) {
     let timer = FrameTimer(CreateWaitableTimerExW(null_mut(), null(), 2, 0x100002));
     let mut prog = null_mut();
     let mut last = Instant::now();
-    let mut next_check = 0.0f32; // secondes avant le prochain test de visibilité
+    let mut next_check = 0.0f32; // Seconds until the next visibility check
     let mut mouse = POINT::default();
     GetCursorPos(&mut mouse);
-    let mut wait = 0u64; // ms avant la prochaine image
+    let mut wait = 0u64; // Delay before the next frame, in milliseconds
     loop {
         let remaining = std::time::Duration::from_millis(wait).saturating_sub(last.elapsed());
         let due = -((remaining.as_nanos() / 100) as i64);
@@ -417,7 +456,7 @@ unsafe fn run(app: &mut App) {
             DispatchMessageW(&m);
         }
         let el = last.elapsed();
-        if (el.as_millis() as u64) < wait && !app.rebuild { continue; } // réveil anticipé par un message
+        if (el.as_millis() as u64) < wait && !app.rebuild { continue; } // A message arrived before the next frame.
         last = Instant::now();
         let dt = el.as_secs_f32().clamp(0.02, 0.2);
 
@@ -434,7 +473,7 @@ unsafe fn run(app: &mut App) {
                 s.visible = app.always || desktop_visible(&s.mon, prog);
             }
         }
-        // rien de visible : on dort
+        // Sleep when no desktop is visible.
         if app.paused || !app.screens.iter().any(|s| s.visible) { wait = 500; GetCursorPos(&mut mouse); continue; }
 
         app.weather.step(dt, &mut app.rng);
@@ -452,7 +491,7 @@ unsafe fn run(app: &mut App) {
             s.present();
         }
         mouse = p;
-        // Cadence plus fine uniquement pendant le sillage et les tempêtes.
+        // Increase the frame rate only during a storm or a visible wake.
         wait = if app.weather.storm > 0.05 || app.screens.iter().any(|s| s.visible && s.field.has_wake()) {
             33
         } else { (TICK * 1000.0) as u64 };

@@ -1,7 +1,11 @@
 *.exe
 *.pdb
+*.res
 *.rmeta
 *.log
 *.csv
 *.mp4
-controle_ecrans.rs
+/verification/
+/preview.rs
+/mountains.rs
+/preview.png
